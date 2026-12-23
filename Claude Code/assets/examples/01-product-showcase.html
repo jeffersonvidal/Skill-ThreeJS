@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Product Showcase - Three.js</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root { --bg: #0a0b10; --fg: #eceef4; --muted: #8b90a0; color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.2s ease; }
+  canvas.ready { opacity: 1; }
+  .ui { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: clamp(1.2rem, 4vw, 3rem); }
+  h1 { font-size: clamp(1.8rem, 5vw, 3.6rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1.05; }
+  p { color: var(--muted); margin-top: .6rem; max-width: 30ch; }
+  .swatches { display: flex; gap: .8rem; pointer-events: auto; padding-bottom: env(safe-area-inset-bottom, 0); }
+  .swatches button { width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 2px solid transparent; outline: 1px solid rgba(255,255,255,.15); outline-offset: 3px; cursor: pointer; transition: transform .25s ease, outline-color .25s; }
+  .swatches button:hover { transform: scale(1.1); }
+  .swatches button[aria-pressed="true"] { outline-color: #fff; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div class="ui">
+  <div><h1>Aurora<br>Knot</h1><p>Metal polido, verniz cristalino. Arraste para girar.</p></div>
+  <div class="swatches" role="group" aria-label="Escolher cor">
+    <button style="background:#c9ccd6" data-color="#c9ccd6" aria-label="Titânio" aria-pressed="true"></button>
+    <button style="background:#d4a24c" data-color="#d4a24c" aria-label="Ouro" aria-pressed="false"></button>
+    <button style="background:#d9604f" data-color="#d9604f" aria-label="Coral" aria-pressed="false"></button>
+    <button style="background:#3d7bff" data-color="#3d7bff" aria-label="Cobalto" aria-pressed="false"></button>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const BG = 0x0a0b10;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.domElement.setAttribute('aria-label', 'Objeto 3D interativo');
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(BG);
+scene.fog = new THREE.Fog(BG, 9, 20);
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 60);
+
+// Environment lighting: what makes the metal look real
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+// Key light with soft shadow + colored rim
+const key = new THREE.DirectionalLight(0xffffff, 2.4);
+key.position.set(3.5, 6, 4); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 18 });
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02; key.shadow.radius = 5;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x6f8cff, 2.0);
+rim.position.set(-5, 3, -4); scene.add(rim);
+
+// Hero object
+const material = new THREE.MeshPhysicalMaterial({
+  color: 0xc9ccd6, metalness: 1, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.06,
+});
+const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(1, 0.34, 360, 72, 2, 3), material);
+knot.castShadow = true; knot.position.y = 1.55;
+scene.add(knot);
+
+// Shadow catcher + subtle floor glow disc
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.45 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+const glowCanvas = document.createElement('canvas'); glowCanvas.width = glowCanvas.height = 256;
+const g = glowCanvas.getContext('2d'); const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+grad.addColorStop(0, 'rgba(120,140,255,0.35)'); grad.addColorStop(1, 'rgba(120,140,255,0)');
+g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
+const glow = new THREE.Mesh(new THREE.PlaneGeometry(9, 9),
+  new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(glowCanvas), transparent: true, depthWrite: false, toneMapped: false }));
+glow.rotation.x = -Math.PI / 2; glow.position.y = 0.002; scene.add(glow);
+
+// Controls
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.06;
+controls.enablePan = false; controls.minDistance = 4; controls.maxDistance = 10;
+controls.maxPolarAngle = Math.PI * 0.495; controls.target.set(0, 1.4, 0);
+
+// Post-processing: bloom only on highlights, always end with OutputPass
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.35, 0.7, 0.9));
+composer.addPass(new OutputPass());
+
+// Color configurator with smooth framework-free damping
+const targetColor = new THREE.Color(0xc9ccd6);
+document.querySelectorAll('.swatches button').forEach((btn) => btn.addEventListener('click', () => {
+  targetColor.set(btn.dataset.color);
+  document.querySelectorAll('.swatches button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+}));
+
+// Intro: camera dolly with ease-out-expo
+const easeOutExpo = (x) => (x === 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const introDur = reduceMotion ? 0.01 : 2.4;
+const from = new THREE.Vector3(5.5, 4.5, 11), to = new THREE.Vector3(0, 2.2, 6.2);
+camera.position.copy(from);
+requestAnimationFrame(() => renderer.domElement.classList.add('ready'));
+
+function onResize() {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+  composer.setPixelRatio(Math.min(devicePixelRatio, 2));
+}
+addEventListener('resize', onResize);
+
+const clock = new THREE.Clock(); let introDone = false;
+function loop() {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  if (!introDone) {
+    const k = Math.min(t / introDur, 1);
+    camera.position.lerpVectors(from, to, easeOutExpo(k));
+    if (k === 1) introDone = true;
+  }
+  if (!reduceMotion) {
+    knot.rotation.y += dt * 0.25;
+    knot.position.y = 1.55 + Math.sin(t * 0.8) * 0.07;
+    knot.rotation.x = Math.sin(t * 0.4) * 0.08;
+  }
+  material.color.lerp(targetColor, 1 - Math.exp(-6 * dt)); // frame-rate independent
+  controls.update();
+  composer.render();
+}
+renderer.setAnimationLoop(loop);
+document.addEventListener('visibilitychange', () => renderer.setAnimationLoop(document.hidden ? null : loop));
+</script>
+</body>
+</html>

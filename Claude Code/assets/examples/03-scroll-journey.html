@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Scroll Journey - Three.js</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root { --bg: #07080d; --fg: #eef0f7; --muted: #9aa1b8; --accent: #7aa2ff; color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; }
+  html { background: var(--bg); }
+  body { color: var(--fg); font-family: system-ui, -apple-system, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+  main { position: relative; z-index: 1; }
+  section { min-height: 100vh; display: flex; align-items: center; padding: 0 clamp(1.5rem, 8vw, 8rem); }
+  section:nth-child(even) { justify-content: flex-end; text-align: right; }
+  .card { max-width: 28rem; opacity: 0; transform: translateY(30px); transition: opacity .9s ease, transform .9s cubic-bezier(.2,.7,.2,1); }
+  section.in .card { opacity: 1; transform: none; }
+  .tag { color: var(--accent); font-size: .8rem; letter-spacing: .2em; text-transform: uppercase; }
+  h2 { font-size: clamp(2rem, 6vw, 4rem); letter-spacing: -0.03em; line-height: 1.05; margin: .6rem 0 1rem; font-weight: 600; }
+  p { color: var(--muted); line-height: 1.6; }
+  .progress { position: fixed; left: 0; top: 0; height: 3px; width: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); z-index: 2; }
+  @media (max-width: 600px) { section, section:nth-child(even) { justify-content: flex-start; text-align: left; align-items: flex-end; padding-bottom: 12vh; } }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div class="progress" id="bar"></div>
+<main>
+  <section><div class="card"><span class="tag">01 &middot; Início</span><h2>Entre no cristal</h2><p>Role a página para viajar pela cena. A câmera segue uma curva suave, interpolada em tempo real.</p></div></section>
+  <section><div class="card"><span class="tag">02 &middot; Profundidade</span><h2>Luz que atravessa</h2><p>Vidro físico com transmissão e refração, refletindo um ambiente de estúdio.</p></div></section>
+  <section><div class="card"><span class="tag">03 &middot; Escala</span><h2>Centenas de formas, uma chamada de desenho</h2><p>Instanciamento mantém a cena leve, mesmo com animação individual por objeto.</p></div></section>
+  <section><div class="card"><span class="tag">04 &middot; Fim</span><h2>Pronto para o seu projeto</h2><p>Troque cores, formas e trajeto da câmera para criar a sua história.</p></div></section>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const BG = 0x07080d;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.domElement.setAttribute('aria-hidden', 'true');
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(BG);
+scene.fog = new THREE.FogExp2(BG, 0.045);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 80);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.add(new THREE.AmbientLight(0x223055, 0.6));
+const lightA = new THREE.PointLight(0x5b8cff, 60, 22); const lightB = new THREE.PointLight(0xff5fa8, 50, 22);
+scene.add(lightA, lightB);
+
+// Camera path (spline) and look-at path
+const path = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0, 0.5, 9), new THREE.Vector3(3, 1.2, 4), new THREE.Vector3(0.5, 0.2, -1),
+  new THREE.Vector3(-3.5, -0.8, -5), new THREE.Vector3(-1, 0.6, -10), new THREE.Vector3(1.5, 0.3, -15),
+], false, 'catmullrom', 0.5);
+const lookPath = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0, 0, 2), new THREE.Vector3(0, 0.4, -1), new THREE.Vector3(-1, 0, -4),
+  new THREE.Vector3(-1.5, 0, -8), new THREE.Vector3(0, 0, -13), new THREE.Vector3(0, 0, -20),
+]);
+
+// Glass hero (needs objects behind it to refract)
+const glass = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(1.4, 1),
+  new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.05, transmission: 1, thickness: 1.5, ior: 1.45,
+    attenuationColor: new THREE.Color(0x7aa2ff), attenuationDistance: 2.5, flatShading: true })
+);
+glass.position.set(0, 0.4, -1.5); scene.add(glass);
+
+// Instanced field of shards: one draw call, individual motion
+const N = 420; const shardGeo = new THREE.OctahedronGeometry(0.22, 0);
+const shardMat = new THREE.MeshStandardMaterial({ metalness: 0.9, roughness: 0.25 });
+const shards = new THREE.InstancedMesh(shardGeo, shardMat, N);
+const base = [], dummy = new THREE.Object3D(), c = new THREE.Color();
+const palette = [0x7aa2ff, 0xff5fa8, 0xffffff, 0x9be7ff].map((h) => new THREE.Color(h));
+for (let i = 0; i < N; i++) {
+  const z = 6 - Math.random() * 28;
+  const pos = path.getPointAt(Math.min(Math.max((6 - z) / 28, 0), 1)).clone();
+  pos.add(new THREE.Vector3((Math.random() - .5) * 11, (Math.random() - .5) * 7, (Math.random() - .5) * 4));
+  base.push({ pos, s: 0.4 + Math.random() * 1.3, ph: Math.random() * 6.28, sp: 0.2 + Math.random() * 0.6 });
+  shards.setColorAt(i, c.copy(palette[i % palette.length]));
+}
+shards.instanceColor.needsUpdate = true; scene.add(shards);
+
+// Scroll state: raw progress, then damped for a buttery feel
+let target = 0, smooth = 0;
+function readScroll() { const max = document.documentElement.scrollHeight - innerHeight; target = max > 0 ? scrollY / max : 0; }
+addEventListener('scroll', readScroll, { passive: true }); readScroll();
+const bar = document.getElementById('bar');
+
+// Reveal text blocks
+const io = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle('in', e.isIntersecting)), { threshold: 0.35 });
+document.querySelectorAll('section').forEach((s) => io.observe(s));
+
+function onResize() {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); readScroll();
+}
+addEventListener('resize', onResize);
+
+const clock = new THREE.Clock(); const look = new THREE.Vector3();
+function loop() {
+  const dt = Math.min(clock.getDelta(), 0.05), t = reduceMotion ? 0 : clock.elapsedTime;
+  smooth = reduceMotion ? target : THREE.MathUtils.damp(smooth, target, 4, dt);
+  const p = Math.min(Math.max(smooth, 0), 0.999);
+
+  camera.position.copy(path.getPointAt(p));
+  look.copy(lookPath.getPointAt(p)); camera.lookAt(look);
+  bar.style.transform = `scaleX(${smooth})`;
+
+  glass.rotation.set(t * 0.2, t * 0.3, 0);
+  lightA.position.set(Math.sin(t * 0.5) * 5, 3, camera.position.z - 3);
+  lightB.position.set(Math.cos(t * 0.4) * 5, -2, camera.position.z - 6);
+
+  for (let i = 0; i < N; i++) {
+    const b = base[i];
+    dummy.position.set(b.pos.x, b.pos.y + Math.sin(t * b.sp + b.ph) * 0.25, b.pos.z);
+    dummy.rotation.set(t * b.sp + b.ph, t * b.sp * 0.7, 0);
+    dummy.scale.setScalar(b.s);
+    dummy.updateMatrix(); shards.setMatrixAt(i, dummy.matrix);
+  }
+  shards.instanceMatrix.needsUpdate = true;
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(loop);
+document.addEventListener('visibilitychange', () => renderer.setAnimationLoop(document.hidden ? null : loop));
+</script>
+</body>
+</html>
